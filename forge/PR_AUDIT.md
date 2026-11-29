@@ -2,6 +2,76 @@
 
 Written by reviewctl (forge/reviewctl.py). Newest first.
 
+## PR #19 · 2026-11-29T12:35:40Z · REJECT · risk medium · gate fail · left open: gate failed · anthropic/claude-opus-5-5:xhigh
+
+Verdict: REJECT
+Risk: medium
+
+## PR #19 forge: notes files merge with git's union driver instead of a builder session
+What it changes: At start-up, `Forge.__init__` writes `<path> merge=union` for each `union_merge` config entry into the lane clone's `.git/info/attributes`. reflex1.toml sets `union_merge = ["PROGRESS.md", "LEARNINGS.md", "tools/README.md"]`. The PR also adds one README row and selftest block "4e" (+39 -0, no prompt change).
+Findings:
+- high forge/forge.py:88-96 (PR head; 223-231 when merged onto origin/forge) with origin/forge forge.py:1479-1489. The attribute applies to every merge in the clone, and this includes `land()`'s local fallback `git merge --no-ff`, which runs after the last gate. This disables "Rebase and re-gate before merge | green branch, red main" (README row 47) for the race that row exists for.
+  - Path: another lane lands while this branch's landing gate runs. GitHub cannot see `.git/info/attributes`, so it reports a notes conflict as CONFLICTING. `pr_merge()` then returns False (forge.py:1405-1407). The local merge unions the notes conflict, succeeds, and `push()` sends the result to main.
+  - Before this PR, that notes conflict made the merge fail (forge.py:1490-1491). land() then looped through rebase, re-gate and merge.
+  - Every builder appends to PROGRESS.md (builder.md:25). Because of this, two landings that overlap almost always conflicted there, and that conflict forced the re-gate.
+  - The local path is the common one. In reflex1's forge.log, `gh pr merge failed` occurs 75 times against 85 MERGED lines, and 61 of those 75 are "not mergeable" or "has merge conflicts".
+  - Reproduced with a throwaway two-clone fixture (now deleted). The fixture drives the real `land()` (pull_requests=false). The first gate call pushes another lane's `b.rs` plus a PROGRESS.md entry.
+  - Result on origin/forge: 2 gate runs, 1 builder call, and the landed tree is one that a gate ran on.
+  - Result on origin/forge plus this PR: 1 gate run, 0 builder calls, and origin/main holds `a.rs`, `b.rs` and the union PROGRESS.md in a tree that no gate ran on.
+- medium union semantics, PROGRESS.md / LEARNINGS.md / tools/README.md. Union keeps both sides of a conflicting hunk, so a line that one side removed or rewrote comes back.
+  - I replayed reflex1's 33 builder-resolved merges. Each merge was re-run with `git merge-tree --write-tree`, and each conflicted notes file was compared from `git merge-file --union` with the committed resolution.
+  - 28 of the 33 merges conflict only on these three files. In 9 of those 28, union keeps lines that the builder's resolution removed:
+    - 70e37802d brings back `- 0083: not landed`.
+    - a6359e806 keeps both `- 0055: not landed` and `- 0056: not landed`, which each side had updated.
+    - ecc40bd05 keeps the old and the rewritten "Render throughput" entry.
+    - 5 of the 9 are tools/README.md usage lines that one side rewrote: 57b721c48, 4108a3502, 1c1634cc0, 1dd03f774 and 60c1efabd.
+  - In these cases, the older resolution was correct and the union result is wrong. The older resolution was the merge session, told to keep "the intent of both sides" (forge.py:1322-1325).
+  - The `forge.py` comment calls the files "append-only", but they are not:
+    - steward.md:8 rewrites the top of PROGRESS.md and trims it.
+    - steward.md:10 and builder.md:26 delete LEARNINGS.md entries.
+    - tools/README.md holds usage rows that sessions edit in place. It is in the list, but the comment does not name it.
+  - PR #71 (merged) did not use `merge=union` for this reason. Its body says: "a union hunk resurrects the deleted side". The PR body names only the same-line case.
+  - The PR body says that every conflict session was notes-only. That is not correct: 5 of the 33 merges also conflict on code (8e908c5e8 tools/drive.py, aa10cfa15 tools/pod_run.sh, 400026300 tools/train_reflex.py, 019f80939 .gitignore, 6b7f21f25 Cargo.toml/Cargo.lock). The builder still resolves these, so this error is in the body only.
+- medium forge/forge.py:1231-1245 (`sync_main()`, unchanged code that the clone-wide attribute now reaches). README row 54 is the safeguard here: a lane main that conflicts keeps its dropped commits on a `sync-conflict/*` branch, with a log line.
+  - Reproduced with a throwaway fixture (now deleted) that drives the real `sync_main()`. Lane main holds an unpushed steward commit that deletes a stale LEARNINGS entry, and another lane appends a new entry after the stale one.
+  - On origin/forge, sync_main logs "reset to origin/main, local commits kept on sync-conflict/l1-…".
+  - With this PR, the rebase unions the hunk and the stale entry comes back. The steward commit becomes empty and is dropped. No branch is kept and nothing is logged.
+  - The reviewer reads LEARNINGS.md on origin/main as rules to apply to later diffs (README row 112). A deleted entry that comes back is enforced again.
+- low forge/forge.py:93-96 (PR head). The scope and life of the file are not what the README row says.
+  - The file is written only `if union:`. If the owner removes the key or sets `[]`, the old file stays in every clone, and union stays on.
+  - The file is overwritten without being read first. No such file exists today: `ls ~/Dev/reflex1*/.git/info/attributes` finds none.
+  - Lane 1's repo is the owner's own checkout (forge.py:177-178). Because of this, the owner's manual merges and rebases in `~/Dev/reflex1` also union these files, and no tracked file shows it.
+- low forge/README.md:34 (PR head). The row says it prevents "a 10–20 min builder session plus a gate run". On origin/forge, no gate run is saved:
+  - The merge-resolve session is told not to run the gate (forge.py:1321-1325, README row 74).
+  - `land()` gates a tree that differs outside `tickets/` (forge.py:1470-1476) whether union or the session resolved the conflict.
+  - The row also does not say that the driver applies to every merge and rebase in the clone.
+- info state of the PR. Its base, 0d70a6c1, is 1170 commits behind origin/forge. GitHub reports `mergeable: CONFLICTING` / `DIRTY`.
+  - `git merge-tree origin/forge 4d9ccd5c` has a content conflict in forge/README.md: this row and origin/forge's `sync-conflict` row both insert after row 53. forge.py, selftest.py and reflex1.toml merge without conflict.
+  - With the README resolved to keep both rows, the full selftest passes on the merged tree, including the PR's two new checks.
+  - The new block keeps the label "4e", which origin/forge already uses at selftest.py:527.
+- nit forge/selftest.py (PR 4e, second half). "A code conflict beside it still goes to the builder" overstates the check: that rebase conflicts only on `a.rs`, and PROGRESS.md does not conflict at the same time. No check covers `land()`'s local merge or `sync_main()` with union on, which are the two paths in the findings above.
+- ok, traced:
+  - No ticket or model text reaches a shell. The patterns come from the owner's TOML, and Python `write_text` writes them.
+  - Each lane has its own clone, so two lanes never write the same attributes file.
+  - No model, quota or GPU spend is added.
+  - `touched_protected()`, `claim()`, `recover()` and `discard_strays()` are unchanged. No protected path is in the list.
+  - The PR deletes no line from forge/prompts/*.md, forge/selftest.py or the README safeguard table, and adds no prompt rule. The weakening in the first finding is a change in behavior, not a deleted line.
+- info sibling #139 ("union-merge the notes files on a rebase conflict"). It duplicates this PR: it uses the same `info/attributes` mechanism, has the same clone-wide scope, and adds the same `union_merge` key at the same place in reflex1.toml.
+  - `git merge-tree 4d9ccd5c <#139 head>` conflicts in reflex1.toml and README.md.
+  - If the toml conflict is resolved by keeping both lines, `tomllib` raises "Cannot overwrite a value", and no lane starts.
+  - #19 is the side that must change. Close it: it is stale against its base, it conflicts on GitHub, and #139 is the newer form of the same idea. #139 has the same scope defect.
+- info sibling #111 ("land() merges the sha the gate passed"). Its new README row says it prevents "a tree the gate never ran on landing under a PASS".
+  - #111 pins only the branch side of the local merge. With #19, that merge still unions another lane's ungated code into main, so the two PRs contradict.
+  - #19 is the side that must change.
+- info sibling #229. That PR has the steward rerun an entry's `seen:` command before it deletes a LEARNINGS entry. #19's union brings such a deletion back when an append nearby races it (the third finding). #19 is the side that must change.
+- info siblings #85, #48, #83, #136, #181, #196, #258, #5 and #23 also touch `land()`, the merge-resolve path or the notes files. #85 duplicates the "keep both entries" intent in the builder prompt but does not contradict it. The other PRs change only signatures and guards. None contradicts #19 apart from the pairs above.
+- info. A version that could land would need these changes. This is a redesign, not one edit, so the verdict is REJECT:
+  - Scope union to `rebase_onto_main()`'s own `git rebase` and `git merge` with `git -c core.attributesFile=<file under self.home>`, so that `land()`'s local merge and `sync_main()` still stop on a notes conflict.
+  - Remove `tools/README.md` from the list.
+  - State the cost of lines that come back in the README row.
+  - Add a check that drives `land()`'s local merge with union configured.
+
+
 ## PR #83 · 2026-11-24T22:06:08Z · REJECT · risk low · gate fail · left open: gate failed · anthropic/claude-opus-5-5:xhigh
 
 Verdict: REJECT
