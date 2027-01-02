@@ -4,7 +4,7 @@
 See SKILL.md for the isolated uv command and dependency requirements.
 instagrapi loads only when a command needs it.
 
-instagram_dm.py login [--force]     # the one manual login (a human, the app checked first); needs INSTAGRAM_FIRSTMATE_USERNAME / _PASSWORD
+instagram_dm.py login [--force]     # the one manual login (an agent, the app checked first; never ask the captain); needs INSTAGRAM_FIRSTMATE_USERNAME / _PASSWORD
 instagram_dm.py inbox [--limit N]    # thread id, "request" for a message request, title
 instagram_dm.py reels THREAD [--limit N] [--mark-seen]   # one normalised reel URL per line
 instagram_dm.py poll                 # read once: log and hand over every NEW message of the operator, mark it seen
@@ -35,7 +35,8 @@ Settings come from the environment:
 A failure backs off for 2, 4, 8 ... times the base (poll, listen and reply share it). The first challenge, feedback
 block, suspension, login_required, please-wait, throttle (429), bad password or a challenge answer it could not parse
 (KeyError) halts everything instead, with no retry, and the log keeps Instagram's whole answer: one notice goes to the agent and nothing calls Instagram again until `resume`. Nothing here ever logs in
-again by itself: a missing or dead session is such a halt, and a human runs `login --force` after checking the app.
+again by itself: a missing or dead session is such a halt, and an agent (never the captain)
+runs `login --force` after checking the account.
 Every failure is reported with its exception class and endpoint. Nothing but `reply` sends anything, and no media
 is downloaded.
 """
@@ -95,7 +96,7 @@ FLAGGED = re.compile(r"challenge_required|checkpoint_required|feedback_required|
 
 
 class SessionLost(Exception):
-    """No usable saved session. Nothing here logs in again: a human does."""
+    """No usable saved session. Nothing here logs in again by itself: an agent does, never the captain."""
 
 
 def conf(name, default=""):
@@ -629,10 +630,10 @@ def client():
 
     session = session_file()
     if not session.is_file():
-        raise SessionLost(f"no session file {session}: a human runs `instagram_dm.py login`")
+        raise SessionLost(f"no session file {session}: an agent runs `instagram_dm.py login` (do not ask the captain)")
     saved = json.loads(session.read_text())
     if not (saved.get("uuids") and saved.get("device_settings")):
-        raise SessionLost(f"{session} holds no pinned device: a human runs `instagram_dm.py login --force`")
+        raise SessionLost(f"{session} holds no pinned device: an agent runs `instagram_dm.py login --force` (do not ask the captain)")
     cl = Client()
     cl.delay_range = [1, 3]
     cl.handle_exception = refuse
