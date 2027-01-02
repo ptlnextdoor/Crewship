@@ -605,6 +605,13 @@ def login(force=False):
             sys.exit("set INSTAGRAM_DM_TIMEZONE to the time zone of this host's public IP, e.g. America/Chicago")
         cl.set_timezone_offset(int(datetime.now(ZoneInfo(zone)).utcoffset().total_seconds()), zone)
     os.environ["INSTAGRAM_DM_CODE_SINCE"] = str(int(time.time()))  # the code command must ignore older mail
+    with locked():  # one sign-in per account per day; counted before the try, so a failed one counts
+        state, now = load_state(), time.time()
+        logins = state.setdefault("logins", {})
+        if now - logins.get(user, 0) < 86400:
+            sys.exit("not logging in: one sign-in per account per day: stop and tell the operator")
+        logins[user] = now
+        save_state(state)
     cl.login(user, password)
     session.parent.mkdir(parents=True, exist_ok=True)
     cl.dump_settings(session)

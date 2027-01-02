@@ -442,6 +442,33 @@ def test_the_one_login_pins_the_zone_of_the_hosts_ip_and_a_second_needs_force(mo
         ig.login()
 
 
+def test_only_one_sign_in_per_account_per_day(monkeypatch, host):
+    calls = []
+
+    class Client:
+        device_settings = {}
+
+        def load_settings(self, path):
+            pass
+
+        def login(self, user, password):
+            calls.append(user)
+
+        def dump_settings(self, path):
+            path.write_text("{}")
+
+    monkeypatch.setitem(sys.modules, "instagrapi", NS(Client=Client))
+    (host / "session.json").write_text("{}")
+    monkeypatch.setenv("INSTAGRAM_DM_SESSION", str(host / "session.json"))
+    monkeypatch.setenv("INSTAGRAM_FIRSTMATE_USERNAME", "bot")
+    monkeypatch.setenv("INSTAGRAM_FIRSTMATE_PASSWORD", "pw")
+    assert run(monkeypatch, ig.login, 100000, True) is None
+    assert "one sign-in per account per day" in run(monkeypatch, ig.login, 100000 + 86399, True)
+    assert calls == ["bot"]
+    run(monkeypatch, ig.login, 100000 + 86400, True)
+    assert calls == ["bot", "bot"]
+
+
 class Clock:
     """A fake clock: sleeping moves it, so a test of a 20 s gap takes no time."""
 
