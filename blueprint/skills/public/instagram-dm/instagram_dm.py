@@ -630,10 +630,10 @@ def client():
 
     session = session_file()
     if not session.is_file():
-        raise SessionLost(f"no session file {session}: an agent runs `instagram_dm.py login` (do not ask the captain)")
+        raise SessionLost(f"no session file {session}: sign in through Aside as SKILL.md says, then save the session with `instagram_dm.py login` (never type a password, do not ask the captain)")
     saved = json.loads(session.read_text())
     if not (saved.get("uuids") and saved.get("device_settings")):
-        raise SessionLost(f"{session} holds no pinned device: an agent runs `instagram_dm.py login --force` (do not ask the captain)")
+        raise SessionLost(f"{session} holds no pinned device: sign in through Aside as SKILL.md says, then save the session with `instagram_dm.py login --force` (never type a password, do not ask the captain)")
     cl = Client()
     cl.delay_range = [1, 3]
     cl.handle_exception = refuse
